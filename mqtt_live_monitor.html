@@ -1,0 +1,1336 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>MQTT Live Monitor</title>
+<style>
+  :root {
+    --bg: #f3f6fb;
+    --panel: #ffffff;
+    --surface: #f8fafc;
+    --border: #e2e8f0;
+    --border-hi: #cbd5e1;
+    --text: #0f172a;
+    --dim: #475569;
+    --muted: #64748b;
+    --mqtt: #0284c7;
+    --ack: #059669;
+    --cmd: #d97706;
+    --btn: #7c3aed;
+    --hb: #0d9488;
+    --err: #e11d48;
+    --shadow: 0 2px 10px rgba(15, 23, 42, 0.05);
+    --shadow-hi: 0 10px 28px rgba(15, 23, 42, 0.09);
+  }
+  html, body { max-width: 100%; overflow-x: hidden; }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, sans-serif;
+    background:
+      radial-gradient(circle at 10% 0%, rgba(2, 132, 199, 0.08), transparent 38%),
+      radial-gradient(circle at 90% 4%, rgba(5, 150, 105, 0.07), transparent 36%),
+      var(--bg);
+    color: var(--text);
+    min-height: 100vh;
+    line-height: 1.45;
+  }
+  .app { max-width: 1480px; width: 100%; margin: 0 auto; padding: clamp(10px, 2vw, 18px) clamp(10px, 2vw, 20px) 30px; display: flex; flex-direction: column; gap: 12px; }
+  .hidden { display: none !important; }
+
+  /* Header */
+  header {
+    display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px;
+    padding: 14px 18px; background: var(--panel); border: 1px solid var(--border); border-radius: 15px;
+    box-shadow: var(--shadow);
+  }
+  .brand { display: flex; align-items: center; gap: 11px; }
+  .brand-icon {
+    width: 38px; height: 38px; border-radius: 10px;
+    background: linear-gradient(135deg, #0284c7, #059669);
+    display: grid; place-items: center; box-shadow: 0 4px 14px rgba(2, 132, 199, 0.28); flex-shrink: 0;
+  }
+  .brand h1 { font-size: 17px; font-weight: 800; color: #0f172a; display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+  .brand p { font-size: 11.5px; color: var(--dim); }
+  .pill {
+    display: inline-flex; align-items: center; gap: 6px; padding: 5px 11px; border-radius: 999px;
+    border: 1px solid var(--border-hi); background: var(--surface);
+    color: var(--dim); font-size: 11px; font-weight: 700;
+  }
+  .dot-live { width: 8px; height: 8px; border-radius: 50%; background: #94a3b8; }
+  .pill.live { border-color: #6ee7b7; color: #047857; background: #ecfdf5; }
+  .pill.live .dot-live { background: #10b981; box-shadow: 0 0 0 3px rgba(16, 185, 129, 0.22); animation: blink 1.4s infinite; }
+  .pill.connecting { border-color: #fcd34d; color: #b45309; background: #fffbeb; }
+  .pill.connecting .dot-live { background: #f59e0b; }
+  .pill.err { border-color: #fda4af; color: #be123c; background: #fff1f2; }
+  .pill.err .dot-live { background: #e11d48; }
+  @keyframes blink { 50% { opacity: 0.45; } }
+
+  /* Form controls */
+  .field { display: flex; flex-direction: column; gap: 3px; min-width: 120px; }
+  .field.grow { flex: 1.5; min-width: 210px; }
+  .field.topic { flex: 1.2; min-width: 190px; }
+  .field label { font-size: 10px; font-weight: 700; color: var(--muted); text-transform: uppercase; letter-spacing: 0.06em; }
+  .field input, .field select {
+    background: var(--surface); border: 1px solid var(--border-hi); color: var(--text);
+    border-radius: 8px; padding: 7px 10px; font-size: 12px;
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace; outline: none;
+    transition: border-color 0.15s ease, box-shadow 0.15s ease, background 0.15s ease;
+  }
+  .field input:focus, .field select:focus { border-color: var(--mqtt); background: #fff; box-shadow: 0 0 0 3px rgba(2, 132, 199, 0.12); }
+  button.btn {
+    background: #ffffff; border: 1px solid var(--border-hi); color: var(--text);
+    border-radius: 8px; padding: 7px 12px; font-size: 12px; font-weight: 700;
+    cursor: pointer; font-family: inherit; transition: all 0.15s ease; white-space: nowrap;
+    box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
+  }
+  button.btn:hover:not(:disabled) { background: #f1f5f9; border-color: #94a3b8; }
+  button.btn:disabled { opacity: 0.48; cursor: not-allowed; }
+  button.btn.primary { background: linear-gradient(135deg, #0284c7, #059669); border-color: #0284c7; color: #fff; box-shadow: 0 3px 10px rgba(2, 132, 199, 0.24); }
+  button.btn.primary:hover:not(:disabled) { filter: brightness(1.06); }
+  button.btn.danger { background: #fff1f2; border-color: #fda4af; color: #be123c; }
+  button.btn.danger:hover:not(:disabled) { background: #ffe4e6; }
+  button.btn.demo { background: #f5f3ff; border-color: #c4b5fd; color: #6d28d9; }
+  button.btn.demo:hover:not(:disabled) { background: #ede9fe; }
+  button.btn.sm { padding: 5px 10px; font-size: 11px; }
+  .toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+
+  /* Project Bar */
+  .project-bar {
+    display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px;
+    padding: 10px 14px; background: var(--panel); border: 1px solid #bae6fd; border-radius: 13px;
+    box-shadow: var(--shadow);
+  }
+  .project-left { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+  .project-left label { font-size: 10.5px; font-weight: 800; color: var(--mqtt); text-transform: uppercase; letter-spacing: 0.06em; }
+  .project-select {
+    background: var(--surface); border: 1px solid var(--border-hi); color: #0f172a;
+    border-radius: 8px; padding: 6px 10px; font-size: 12px; font-weight: 700; min-width: 210px; outline: none;
+  }
+  .project-drawer {
+    background: #f0f9ff; border: 1px dashed #38bdf8;
+    border-radius: 13px; padding: 12px 14px; display: flex; flex-direction: column; gap: 8px;
+  }
+  .proj-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
+  .proj-row strong { color: #0f172a !important; }
+  .proj-input {
+    flex: 1; min-width: 220px; background: #ffffff; border: 1px solid var(--border-hi); color: var(--text);
+    border-radius: 8px; padding: 7px 11px; font-size: 12.5px; outline: none;
+  }
+  .proj-input:focus { border-color: var(--mqtt); box-shadow: 0 0 0 3px rgba(2, 132, 199, 0.12); }
+  .proj-note { font-size: 11px; color: var(--dim); }
+
+  /* Connection Bar */
+  .conn-bar {
+    display: flex; flex-wrap: wrap; gap: 8px; align-items: end;
+    padding: 12px 14px; background: var(--panel); border: 1px solid var(--border); border-radius: 14px;
+    box-shadow: var(--shadow);
+  }
+  .conn-note {
+    width: 100%; font-size: 11px; color: var(--muted);
+    display: flex; justify-content: space-between; flex-wrap: wrap; gap: 6px; margin-top: 2px;
+  }
+  .conn-note code { background: #f1f5f9; padding: 1px 5px; border-radius: 4px; color: #334155; }
+
+  /* Stats Strip */
+  .stats-strip { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 8px; }
+  @media (max-width: 1180px) { .stats-strip { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
+  @media (max-width: 560px) { .stats-strip { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+  .stat {
+    background: var(--panel); border: 1px solid var(--border); border-radius: 11px; padding: 10px 12px;
+    display: flex; flex-direction: column; gap: 2px; box-shadow: var(--shadow);
+  }
+  .stat span { font-size: 10px; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); font-weight: 700; }
+  .stat strong { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 19px; color: #0f172a; }
+
+  /* Dynamic Auto-Discovery Graph Stage */
+  .stage-card {
+    background: var(--panel); border: 1px solid var(--border); border-radius: 15px; padding: 14px;
+    position: relative; box-shadow: var(--shadow);
+  }
+  .stage-banner {
+    display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px;
+    margin-bottom: 10px; padding-bottom: 8px; border-bottom: 1px solid var(--border); font-size: 11.5px; color: var(--dim);
+  }
+  .stage-banner strong { color: #0f172a; }
+  .graph {
+    position: relative; width: 100%; min-height: 320px; overflow: hidden;
+    background-image: radial-gradient(#e2e8f0 1px, transparent 1px);
+    background-size: 20px 20px;
+    border-radius: 10px;
+  }
+  .wire-svg { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; z-index: 1; }
+  .dash-flow { animation: dashMove 1.4s linear infinite; }
+  @keyframes dashMove { from { stroke-dashoffset: 24; } to { stroke-dashoffset: 0; } }
+
+  .broker-node {
+    position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%);
+    width: 280px; z-index: 3; text-align: center;
+    background: linear-gradient(180deg, #f0f9ff 0%, #ffffff 100%);
+    border: 2px solid #38bdf8; border-radius: 14px; padding: 10px 11px;
+    box-shadow: 0 8px 26px rgba(2, 132, 199, 0.14); transition: transform 0.2s ease, box-shadow 0.2s ease, border-color 0.2s ease;
+    display: flex; flex-direction: column; gap: 5px;
+  }
+  .broker-node.pulse { transform: translate(-50%, -50%) scale(1.025); box-shadow: 0 10px 30px rgba(2, 132, 199, 0.28); border-color: #0284c7; }
+  .broker-node.pulse-tx { transform: translate(-50%, -50%) scale(1.025); box-shadow: 0 10px 30px rgba(217, 119, 6, 0.28); border-color: #d97706; }
+  .broker-node h2 { font-size: 12.5px; color: #0369a1; font-weight: 800; }
+  .broker-node p { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 10px; color: var(--dim); word-break: break-all; }
+  .broker-meta {
+    display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 5px;
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 9.5px; color: #334155;
+    word-break: break-all;
+  }
+  .broker-json {
+    text-align: left; margin: 0;
+    background: #f8fafc; border: 1px solid #cbd5e1; border-radius: 7px;
+    padding: 6px 8px; max-height: 155px; overflow: auto;
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 9.8px; line-height: 1.42;
+    color: #1e293b; white-space: pre-wrap; word-break: break-word;
+  }
+  .broker-counts {
+    display: flex; justify-content: space-between; font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    font-size: 9.5px; font-weight: 700; color: var(--dim); border-top: 1px solid #e2e8f0; padding-top: 4px;
+  }
+
+  .node-card {
+    position: absolute; transform: translate(-50%, -50%); width: 265px; z-index: 3; cursor: pointer;
+    background: #ffffff;
+    border: 1.5px solid #cbd5e1; border-radius: 13px; padding: 9px 11px;
+    box-shadow: var(--shadow-hi);
+    display: flex; flex-direction: column; gap: 6px; transition: border-color 0.2s ease, box-shadow 0.2s ease;
+  }
+  .node-json {
+    background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 7px;
+    padding: 6px 8px; margin: 0;
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 9.8px; line-height: 1.42;
+    color: #1e293b; max-height: 165px; overflow: auto; white-space: pre-wrap; word-break: break-word;
+  }
+  .node-kv-scroll { max-height: 165px; overflow-y: auto; display: flex; flex-direction: column; gap: 3px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 9.8px; }
+  .node-kv-row {
+    background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 5px;
+    padding: 3px 6px; display: flex; justify-content: space-between; gap: 8px;
+  }
+  .node-kv-row span { color: #0369a1; flex-shrink: 0; font-weight: 600; }
+  .node-kv-row strong { color: #0f172a; text-align: right; word-break: break-all; font-weight: 600; }
+  .node-card.client-card {
+    background: linear-gradient(180deg, #faf5ff 0%, #ffffff 100%);
+    border-color: #c4b5fd;
+  }
+  .node-card:hover { border-color: #38bdf8; box-shadow: 0 12px 30px rgba(2, 132, 199, 0.14); }
+  .node-card.selected { border-color: #0284c7; box-shadow: 0 0 0 3px rgba(2, 132, 199, 0.18), var(--shadow-hi); }
+  .node-card.is-offline { border-color: #fb7185; }
+  .dev-top { display: flex; justify-content: space-between; align-items: flex-start; gap: 6px; }
+  .dev-name { font-size: 12px; font-weight: 800; color: #0f172a; display: flex; align-items: center; gap: 5px; word-break: break-all; }
+  .dev-topic { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 9.5px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 155px; }
+  .app-tag {
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 8.5px; font-weight: 800;
+    padding: 1px 4px; border-radius: 4px; border: 1px solid #c4b5fd; color: #6d28d9; background: #f3e8ff;
+  }
+  .st-badge {
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 9px; font-weight: 800;
+    padding: 2px 6px; border-radius: 6px; border: 1px solid var(--border-hi); color: var(--muted);
+    background: var(--surface); text-transform: uppercase; white-space: nowrap;
+  }
+  .st-badge.online { color: #047857; border-color: #6ee7b7; background: #ecfdf5; }
+  .st-badge.offline { color: #be123c; border-color: #fda4af; background: #fff1f2; }
+  .dev-foot { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 9.5px; color: var(--muted); display: flex; justify-content: space-between; gap: 6px; border-top: 1px solid #e2e8f0; padding-top: 5px; }
+
+  @media (max-width: 960px) {
+    .graph { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 10px; min-height: 0 !important; background-image: none; overflow: visible; }
+    .graph .wire-svg { display: none; }
+    .broker-node { position: relative; left: auto !important; top: auto !important; transform: none !important; width: 100%; grid-column: 1 / -1; }
+    .node-card { position: relative; left: auto !important; top: auto !important; transform: none !important; width: 100%; }
+    #graphNodes { display: contents; }
+  }
+  @media (max-width: 640px) {
+    header { padding: 12px; }
+    .brand h1 { font-size: 15px; }
+    .project-bar, .conn-bar, .stage-card, .card { padding: 11px; border-radius: 12px; }
+    .project-left, .project-select, .conn-bar .field, .search-input { width: 100%; min-width: 0; }
+    .project-left button.btn, .conn-bar button.btn { flex: 1 1 auto; text-align: center; }
+    .field input, .field select, .proj-input, .search-input, textarea.json-send-box { font-size: 16px; }
+    .stats-strip { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .stat strong { font-size: 16.5px; }
+    .graph { grid-template-columns: 1fr; }
+    .main-grid { grid-template-columns: 1fr; }
+    .card { min-height: 300px; }
+    .stream-list { max-height: 420px; }
+    .m-topic { min-width: 0; width: 100%; }
+  }
+
+  .packet {
+    position: absolute; z-index: 12; pointer-events: none; transform: translate(-50%, -50%);
+    padding: 4px 10px; border-radius: 999px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    font-size: 10px; font-weight: 800; white-space: nowrap; box-shadow: 0 6px 16px rgba(15, 23, 42, 0.16);
+  }
+  .packet.telemetry { background: #e0f2fe; color: #0369a1; border: 1.5px solid #0284c7; }
+  .packet.ack { background: #dcfce7; color: #047857; border: 1.5px solid #059669; }
+  .packet.cmd { background: #fef3c7; color: #b45309; border: 1.5px solid #d97706; }
+  .packet.event, .packet.client { background: #f3e8ff; color: #6d28d9; border: 1.5px solid #7c3aed; }
+  .packet.heartbeat { background: #ccfbf1; color: #0f766e; border: 1.5px solid #0d9488; }
+  .packet.status { background: #ffe4e6; color: #be123c; border: 1.5px solid #e11d48; }
+  .packet.other { background: #f1f5f9; color: #334155; border: 1.5px solid #64748b; }
+
+  .disc-bar {
+    display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px;
+    margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--border); font-size: 11px; color: var(--dim);
+  }
+  .node-chip {
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 10px; padding: 3px 9px;
+    border-radius: 999px; background: var(--surface); border: 1px solid var(--border-hi); color: var(--dim); cursor: pointer; font-weight: 700;
+  }
+  .node-chip.active { border-color: var(--mqtt); color: #0369a1; background: #e0f2fe; }
+
+  /* Optional JSON Sender Drawer (Locked / READ-ONLY by default) */
+  .sender-drawer {
+    margin-top: 10px; padding: 12px; border-radius: 11px; background: #faf5ff;
+    border: 1px dashed #a78bfa; display: flex; flex-direction: column; gap: 9px;
+  }
+  .sender-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
+  .sender-head h4 { font-size: 12.5px; color: #4c1d95; display: inline-flex; align-items: center; gap: 7px; }
+  .lock-tag {
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 9px; font-weight: 800;
+    padding: 2px 6px; border-radius: 4px; border: 1px solid #c4b5fd; color: #6d28d9; background: #ede9fe;
+  }
+  .unlock-toggle {
+    display: inline-flex; align-items: center; gap: 6px; font-size: 11px; font-weight: 700;
+    color: #be123c; cursor: pointer; padding: 4px 9px; border-radius: 999px;
+    border: 1px solid #fda4af; background: #fff1f2;
+  }
+  .unlock-toggle.unlocked { color: #047857; border-color: #6ee7b7; background: #ecfdf5; }
+  .p-btn {
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 10px; font-weight: 700;
+    padding: 4px 8px; border-radius: 6px; border: 1px solid #c4b5fd;
+    background: #ffffff; color: #6d28d9; cursor: pointer;
+  }
+  .p-btn:hover { background: #ede9fe; }
+  textarea.json-send-box {
+    width: 100%; min-height: 92px; resize: vertical; background: #ffffff; color: #0f172a;
+    border: 1px solid var(--border-hi); border-radius: 8px; padding: 8px 10px;
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11.5px; outline: none;
+  }
+  textarea.json-send-box:focus { border-color: var(--btn); box-shadow: 0 0 0 3px rgba(124, 58, 237, 0.12); }
+  .send-foot { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; font-size: 11px; color: var(--dim); }
+
+  /* Stream + Inspector */
+  .main-grid { display: grid; grid-template-columns: 1.25fr 0.95fr; gap: 13px; }
+  @media (max-width: 1040px) { .main-grid { grid-template-columns: 1fr; } }
+  .card {
+    background: var(--panel); border: 1px solid var(--border); border-radius: 14px; padding: 14px;
+    display: flex; flex-direction: column; gap: 10px; min-height: 430px; box-shadow: var(--shadow);
+  }
+  .card-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
+  .card-head h3 { font-size: 13.5px; font-weight: 800; color: #0f172a; }
+  .search-input {
+    background: var(--surface); border: 1px solid var(--border-hi); color: var(--text); border-radius: 7px;
+    padding: 5px 9px; font-size: 11.5px; min-width: 170px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; outline: none;
+  }
+  .search-input:focus { border-color: var(--mqtt); background: #fff; }
+  .f-chip {
+    font-size: 10.5px; font-weight: 700; padding: 4px 9px; border-radius: 999px;
+    border: 1px solid var(--border-hi); background: var(--surface); color: var(--dim); cursor: pointer; font-family: inherit;
+  }
+  .f-chip.active { border-color: var(--mqtt); color: #0369a1; background: #e0f2fe; }
+  .stream-list { display: flex; flex-direction: column; gap: 7px; max-height: 500px; overflow-y: auto; padding-right: 3px; }
+  .msg-row {
+    display: flex; flex-direction: column; gap: 5px;
+    padding: 8px 10px; border-radius: 9px; background: #ffffff;
+    border: 1px solid #e2e8f0; font-size: 11px; cursor: pointer;
+    transition: border-color 0.15s ease, background 0.15s ease, box-shadow 0.15s ease;
+  }
+  .msg-row.dir-tx { border-left: 3.5px solid #d97706; }
+  .msg-row.dir-rx { border-left: 3.5px solid #0284c7; }
+  .msg-row:hover { border-color: #94a3b8; box-shadow: 0 2px 8px rgba(15, 23, 42, 0.06); }
+  .msg-row.selected { border-color: #0284c7; background: #f0f9ff; }
+  .msg-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 7px; }
+  .m-dir {
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 9.5px; font-weight: 800;
+    padding: 1px 6px; border-radius: 4px; text-transform: uppercase;
+  }
+  .m-dir.rx { background: #e0f2fe; color: #0369a1; border: 1px solid #7dd3fc; }
+  .m-dir.tx { background: #fef3c7; color: #b45309; border: 1px solid #fcd34d; }
+  .m-topic { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 10px; color: var(--dim); word-break: break-all; flex: 1; min-width: 110px; }
+  .m-json-inline {
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 10.5px; line-height: 1.48;
+    background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 6px;
+    padding: 6px 8px; color: #1e293b; white-space: pre-wrap; word-break: break-word; overflow-x: auto;
+  }
+  .m-json-inline.compact { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .d-chip {
+    font-size: 10.5px; font-weight: 700; padding: 4px 9px; border-radius: 999px;
+    border: 1px solid var(--border-hi); background: var(--surface); color: var(--dim); cursor: pointer; font-family: inherit;
+  }
+  .d-chip.active { border-color: #10b981; color: #047857; background: #ecfdf5; }
+  .d-chip.tx.active { border-color: #d97706; color: #b45309; background: #fffbeb; }
+  .d-chip.rx.active { border-color: #0284c7; color: #0369a1; background: #e0f2fe; }
+  .m-time { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 10px; color: var(--muted); }
+  .m-role { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 9.5px; font-weight: 800; color: #0369a1; max-width: 120px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .m-role.is-client { color: #6d28d9; }
+  .m-type {
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 9.5px; font-weight: 800;
+    text-align: center; padding: 1px 5px; border-radius: 5px; text-transform: uppercase;
+  }
+  .t-telemetry { background: #e0f2fe; color: #0369a1; border: 1px solid #7dd3fc; }
+  .t-ack { background: #dcfce7; color: #047857; border: 1px solid #6ee7b7; }
+  .t-cmd { background: #fef3c7; color: #b45309; border: 1px solid #fcd34d; }
+  .t-event { background: #f3e8ff; color: #6d28d9; border: 1px solid #c4b5fd; }
+  .t-heartbeat { background: #ccfbf1; color: #0f766e; border: 1px solid #5eead4; }
+  .t-status { background: #ffe4e6; color: #be123c; border: 1px solid #fda4af; }
+  .t-other { background: #f1f5f9; color: #475569; border: 1px solid #cbd5e1; }
+  .m-len { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 10px; color: var(--muted); text-align: right; font-weight: 700; }
+
+  pre.json-box {
+    flex: 1; background: #f8fafc; border: 1px solid #cbd5e1; border-radius: 10px; padding: 12px;
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11.5px; line-height: 1.58;
+    overflow: auto; color: #1e293b; min-height: 280px; max-height: 440px; white-space: pre-wrap; word-break: break-word;
+  }
+  .j-key { color: #0369a1; font-weight: 600; } .j-str { color: #047857; } .j-num { color: #b45309; } .j-bool { color: #6d28d9; font-weight: 600; }
+  .meta-line {
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 10.5px; color: var(--dim);
+    background: var(--surface); border: 1px solid var(--border); border-radius: 8px; padding: 7px 9px; word-break: break-all;
+  }
+  .empty { text-align: center; color: var(--muted); font-size: 12px; padding: 36px 12px; }
+</style>
+</head>
+<body>
+<div class="app">
+  <!-- Header -->
+  <header>
+    <div class="brand">
+      <div class="brand-icon" aria-hidden="true">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="white" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+          <circle cx="12" cy="12" r="3"/><path d="M12 2v4m0 12v4M2 12h4m12 0h4m-3.5-6.5-2.8 2.8m-7.4 7.4-2.8 2.8m0-13 2.8 2.8m7.4 7.4 2.8 2.8"/>
+        </svg>
+      </div>
+      <div>
+        <h1><span id="appTitle">Generic MQTT</span> <span class="pill" id="modePill" style="font-size:9.5px; padding:2px 8px;">READ-ONLY</span></h1>
+        <p>Generic MQTT WebApp — automatic device discovery, live graph &amp; JSON inspection</p>
+      </div>
+    </div>
+    <span class="pill" id="connPill"><span class="dot-live"></span><span id="connStateText">DISCONNECTED</span></span>
+  </header>
+
+  <!-- Project Switcher (Name-only creation, rename, delete, import/export) -->
+  <section class="project-bar">
+    <div class="project-left">
+      <label for="projectSelect">Project</label>
+      <select id="projectSelect" class="project-select"></select>
+      <button class="btn sm" id="newProjectBtn">+ New Project</button>
+      <button class="btn sm" id="renameProjectBtn">Rename</button>
+      <button class="btn danger sm" id="deleteProjectBtn">🗑 Delete Project</button>
+    </div>
+    <div class="toolbar">
+      <button class="btn sm" id="exportProjectBtn" title="Export active project JSON">↓ Export</button>
+      <button class="btn sm" id="importProjectBtn" title="Import project JSON">↑ Import</button>
+      <input type="file" id="importProjectFile" accept=".json,application/json" class="hidden" />
+    </div>
+  </section>
+
+  <!-- Simple Name-Only Drawer -->
+  <section class="project-drawer hidden" id="projectDrawer">
+    <div class="proj-row">
+      <strong style="font-size:13px; color:#0f172a;" id="projDrawerTitle">New Project</strong>
+      <div class="toolbar" style="flex:1; min-width:240px; max-width:520px;">
+        <input id="projNameInput" class="proj-input" type="text" placeholder="Enter project name (e.g. Smart Farm)" />
+        <button class="btn primary sm" id="saveProjectBtn">Open Project</button>
+        <button class="btn sm" id="closeProjectBtn">Close</button>
+      </div>
+    </div>
+    <span class="proj-note" id="projMsg">Enter a name to create or jump to that project. Broker URL &amp; topic save automatically per project.</span>
+  </section>
+
+  <!-- Broker Connection Bar (4 clean inputs) -->
+  <section class="conn-bar">
+    <div class="field grow">
+      <label for="brokerUrl">MQTT WebSocket Broker URL</label>
+      <input id="brokerUrl" type="text" value="wss://broker.emqx.io:8084/mqtt" />
+    </div>
+    <div class="field">
+      <label for="presetUrl">Preset</label>
+      <select id="presetUrl">
+        <option value="wss://broker.emqx.io:8084/mqtt">EMQX WSS (8084)</option>
+        <option value="ws://broker.emqx.io:8083/mqtt">EMQX WS (8083)</option>
+        <option value="ws://test.mosquitto.org:8081">Mosquitto WSS (8081)</option>
+        <option value="ws://localhost:9001">Localhost WS (9001)</option>
+      </select>
+    </div>
+    <div class="field topic">
+      <label for="topicInput">Subscribe Topic</label>
+      <input id="topicInput" type="text" value="myproject/#" />
+    </div>
+    <div class="field"><label for="userInput">Username (opt.)</label><input id="userInput" type="text" placeholder="blank" /></div>
+    <div class="field"><label for="passInput">Password (opt.)</label><input id="passInput" type="password" placeholder="blank" /></div>
+    <button class="btn primary" id="connectBtn">Connect Live</button>
+    <button class="btn danger" id="disconnectBtn" disabled>Disconnect</button>
+    <div class="conn-note">
+      <span id="connDetail">Built-in zero-dependency MQTT 3.1.1 over WebSocket client. URL params: <code>?broker=&amp;topic=&amp;title=&amp;autoconnect=1</code></span>
+      <span id="subTopicLabel">Topic: myproject/#</span>
+    </div>
+  </section>
+
+  <!-- Live Counters -->
+  <section class="stats-strip">
+    <div class="stat"><span>Total JSON</span><strong id="stTotal">0</strong></div>
+    <div class="stat"><span>Client / App</span><strong id="stClient" style="color:var(--btn);">0</strong></div>
+    <div class="stat"><span>Telemetry</span><strong id="stTelem" style="color:var(--mqtt);">0</strong></div>
+    <div class="stat"><span>Commands</span><strong id="stCmd" style="color:var(--cmd);">0</strong></div>
+    <div class="stat"><span>ACKs</span><strong id="stAck" style="color:var(--ack);">0</strong></div>
+    <div class="stat"><span>Heartbeats</span><strong id="stHb" style="color:var(--hb);">0</strong></div>
+    <div class="stat"><span>Devices Seen</span><strong id="stDev">0</strong></div>
+  </section>
+
+  <!-- Dynamic Auto-Discovery Graph Stage -->
+  <section class="stage-card">
+    <div class="stage-banner">
+      <span>Viewing: <strong id="activeNodeLabel">WAITING FOR DEVICES…</strong></span>
+      <span id="activeTopicLabel" style="font-family:ui-monospace,SFMono-Regular,Menlo,monospace; font-size:10.5px;">Topic: myproject/#</span>
+    </div>
+
+    <div class="graph" id="graph">
+      <svg class="wire-svg" id="wireSvg"></svg>
+      <div class="broker-node" id="brokerNode">
+        <h2 id="brokerHost">broker.emqx.io:8084</h2>
+        <p id="brokerSub">myproject/#</p>
+        <div class="broker-meta" id="brokerMetaLine">Waiting for JSON…</div>
+        <pre class="broker-json" id="brokerJsonBox">No JSON received or sent yet…</pre>
+        <div class="broker-counts"><span id="brokerRxCnt">← RX: 0</span><span id="brokerTxCnt">→ TX: 0</span></div>
+        <button class="btn primary sm" id="brokerSendBtn" style="width:100%; margin-top:2px;">📤 Send JSON to Topic</button>
+      </div>
+      <div id="graphNodes"></div>
+    </div>
+
+    <div class="disc-bar">
+      <div style="display:flex; flex-wrap:wrap; align-items:center; gap:5px;" id="filterChips"></div>
+      <div class="toolbar">
+        <button class="btn sm" id="cardViewBtn" title="Switch graph cards between full JSON and all-fields key/value list">Cards: Full JSON</button>
+      </div>
+    </div>
+  </section>
+
+  <!-- Live JSON List (Left) & Publish JSON Composer (Right) -->
+  <section class="main-grid">
+    <div class="card">
+      <div class="card-head">
+        <h3>JSON Data List (TX / RX)</h3>
+        <div class="toolbar">
+          <input id="searchBox" class="search-input" type="text" placeholder="Search topic / JSON…" />
+          <button class="btn sm" id="jsonFormatBtn" title="Toggle compact vs pretty multi-line JSON inside each row">Compact JSON</button>
+          <button class="btn sm" id="pauseBtn">❚❚ Pause</button>
+          <button class="btn sm" id="clearBtn">Clear</button>
+          <button class="btn sm" id="exportCaptureBtn">↓ Export Capture</button>
+        </div>
+      </div>
+      <div class="toolbar" id="dirFilters">
+        <button class="d-chip active" data-dir="ALL">All (<span id="cntAll">0</span>)</button>
+        <button class="d-chip rx" data-dir="RX">← RX Received (<span id="cntRx">0</span>)</button>
+        <button class="d-chip tx" data-dir="TX">→ TX Sent (<span id="cntTx">0</span>)</button>
+      </div>
+      <div class="toolbar" id="typeFilters">
+        <button class="f-chip active" data-type="all">All</button>
+        <button class="f-chip" data-type="client">client / app</button>
+        <button class="f-chip" data-type="telemetry">telemetry</button>
+        <button class="f-chip" data-type="event">event</button>
+        <button class="f-chip" data-type="cmd">cmd</button>
+        <button class="f-chip" data-type="ack">ack</button>
+        <button class="f-chip" data-type="heartbeat">heartbeat</button>
+        <button class="f-chip" data-type="status">status / LWT</button>
+        <button class="f-chip" data-type="other">other</button>
+      </div>
+      <div class="stream-list" id="streamList">
+        <div class="empty">No MQTT JSON packets received yet. Enter your Broker URL &amp; Topic, then click <strong>Connect Live</strong>.</div>
+      </div>
+    </div>
+
+    <!-- Always-Visible Publish JSON Composer (Broker → Topic, Locked by default) -->
+    <div class="card" id="senderCard">
+      <div class="card-head">
+        <h3>Publish JSON (Broker → Topic) <span class="lock-tag" id="senderModeTag">LOCKED · READ-ONLY</span></h3>
+        <label class="unlock-toggle" id="unlockWrap"><input type="checkbox" id="unlockSendChk" /><span id="unlockSendTxt">Unlock Publish</span></label>
+      </div>
+      <div class="meta-line">Broker: <strong id="sendBrokerHost" style="color:var(--mqtt);">broker.emqx.io:8084</strong> · Click any message row on the left to load its topic &amp; JSON here.</div>
+      <div class="field" style="width:100%;">
+        <label for="sendTopicInput">Target Topic (type or pick a discovered topic below)</label>
+        <input id="sendTopicInput" type="text" placeholder="e.g. myproject/device_1/cmd" />
+      </div>
+      <div class="toolbar" id="sendTopicChips"></div>
+      <div class="toolbar" style="justify-content:space-between;">
+        <div class="toolbar">
+          <button class="p-btn" data-preset="GET_STATUS">GET_STATUS</button>
+          <button class="p-btn" data-preset="SET_ON">SET_ON</button>
+          <button class="p-btn" data-preset="SET_OFF">SET_OFF</button>
+          <button class="p-btn" data-preset="PING">PING</button>
+        </div>
+        <div class="toolbar">
+          <button class="btn sm" id="formatSendJsonBtn">Format JSON</button>
+          <button class="btn sm" id="copyBtn">Copy JSON</button>
+          <label style="display:inline-flex; align-items:center; gap:5px; font-size:11px; color:var(--dim); cursor:pointer;">
+            <input type="checkbox" id="sendRetainChk" /> Retain
+          </label>
+        </div>
+      </div>
+      <textarea class="json-send-box" id="sendJsonBox" spellcheck="false" style="flex:1; min-height:250px;"></textarea>
+      <div class="send-foot">
+        <span id="sendStatusTxt">Locked for safety. Unlock above to publish over live MQTT WebSocket.</span>
+        <button class="btn primary sm" id="sendJsonBtn" disabled>Send from Broker →</button>
+      </div>
+    </div>
+  </section>
+</div>
+
+<script>
+(() => {
+  // ===== Zero-Dependency MQTT 3.1.1 over WebSocket Client =====
+  const enc = new TextEncoder(), dec = new TextDecoder();
+  function encStr(s) {
+    const b = enc.encode(s), out = new Uint8Array(2 + b.length);
+    out[0] = (b.length >> 8) & 0xff; out[1] = b.length & 0xff; out.set(b, 2);
+    return out;
+  }
+  function encVarInt(len) {
+    const out = [];
+    do { let d = len % 128; len = Math.floor(len / 128); if (len > 0) d |= 0x80; out.push(d); } while (len > 0);
+    return new Uint8Array(out);
+  }
+  function concat(...arrs) {
+    const out = new Uint8Array(arrs.reduce((a, b) => a + b.length, 0));
+    let off = 0; for (const a of arrs) { out.set(a, off); off += a.length; }
+    return out;
+  }
+  function buildConnect({ clientId, user, pass, keepAlive = 30 }) {
+    let flags = 0x02; const parts = [encStr(clientId)];
+    if (user) { flags |= 0x80; parts.push(encStr(user)); if (pass) { flags |= 0x40; parts.push(encStr(pass)); } }
+    const varHdr = new Uint8Array([0x00, 0x04, 0x4d, 0x51, 0x54, 0x54, 0x04, flags, (keepAlive >> 8) & 0xff, keepAlive & 0xff]);
+    const body = concat(varHdr, ...parts);
+    return concat(new Uint8Array([0x10]), encVarInt(body.length), body);
+  }
+  function buildSubscribe(pid, topic, qos = 0) {
+    const body = concat(new Uint8Array([(pid >> 8) & 0xff, pid & 0xff]), encStr(topic), new Uint8Array([qos]));
+    return concat(new Uint8Array([0x82]), encVarInt(body.length), body);
+  }
+  function buildPuback(pid) { return new Uint8Array([0x40, 0x02, (pid >> 8) & 0xff, pid & 0xff]); }
+  function buildPublish(topic, payloadStr, retain = false) {
+    const body = concat(encStr(topic), enc.encode(payloadStr));
+    return concat(new Uint8Array([0x30 | (retain ? 0x01 : 0x00)]), encVarInt(body.length), body);
+  }
+
+  class MiniMqttWs {
+    constructor(url, opts = {}) {
+      this.url = url; this.opts = opts; this.ws = null; this.rx = new Uint8Array(0); this.pingTimer = null; this.pid = 1;
+      this.onState = opts.onState || (() => {}); this.onMessage = opts.onMessage || (() => {}); this.onError = opts.onError || (() => {});
+    }
+    connect() {
+      this.onState("connecting", `Opening ${this.url}…`);
+      try { this.ws = new WebSocket(this.url, "mqtt"); } catch (e) { this.onState("error", e.message || "Invalid WebSocket URL"); return; }
+      this.ws.binaryType = "arraybuffer";
+      this.ws.onopen = () => {
+        const cid = "MqttWeb-" + Math.random().toString(16).slice(2, 10);
+        this.ws.send(buildConnect({ clientId: cid, user: this.opts.user, pass: this.opts.pass, keepAlive: 30 }));
+      };
+      this.ws.onmessage = ev => { this.rx = concat(this.rx, new Uint8Array(ev.data)); this.parse(); };
+      this.ws.onerror = () => this.onError("WebSocket error (check URL/port, internet, or WS/WSS mismatch).");
+      this.ws.onclose = ev => { clearInterval(this.pingTimer); this.onState("disconnected", `Closed (code ${ev.code})`); };
+    }
+    parse() {
+      while (this.rx.length >= 2) {
+        const b0 = this.rx[0]; let mult = 1, rem = 0, idx = 1, ok = false;
+        while (idx < this.rx.length) {
+          const b = this.rx[idx++]; rem += (b & 0x7f) * mult;
+          if ((b & 0x80) === 0) { ok = true; break; }
+          mult *= 128; if (mult > 128 * 128 * 128) { this.disconnect(); return; }
+        }
+        if (!ok || this.rx.length < idx + rem) return;
+        const payload = this.rx.slice(idx, idx + rem); this.rx = this.rx.slice(idx + rem);
+        const type = b0 >> 4;
+        if (type === 2) {
+          const rc = payload[1];
+          if (rc === 0) {
+            this.onState("connected", `Connected! Subscribing to ${this.opts.topic}…`);
+            this.ws.send(buildSubscribe(this.pid++, this.opts.topic, 0));
+            this.pingTimer = setInterval(() => { if (this.ws && this.ws.readyState === 1) this.ws.send(new Uint8Array([0xc0, 0x00])); }, 20000);
+          } else { this.onState("error", `CONNACK refused (code ${rc})`); this.disconnect(); }
+        } else if (type === 9) {
+          if (payload.length >= 3 && payload[2] === 0x80) this.onState("error", `Subscription rejected for ${this.opts.topic}`);
+          else this.onState("live", `Subscribed to ${this.opts.topic}`);
+        } else if (type === 3) {
+          const qos = (b0 >> 1) & 0x03, retain = !!(b0 & 1), dup = !!(b0 & 0x08);
+          const tLen = (payload[0] << 8) | payload[1], topic = dec.decode(payload.slice(2, 2 + tLen));
+          let pStart = 2 + tLen;
+          if (qos > 0) {
+            const pid = (payload[pStart] << 8) | payload[pStart + 1]; pStart += 2;
+            if (qos === 1 && this.ws && this.ws.readyState === 1) this.ws.send(buildPuback(pid));
+          }
+          this.onMessage(topic, dec.decode(payload.slice(pStart)), { qos, retain, dup, bytes: payload.length });
+        }
+      }
+    }
+    publish(topic, payloadStr, retain = false) {
+      if (!this.ws || this.ws.readyState !== 1) throw new Error("MQTT WebSocket is not connected.");
+      this.ws.send(buildPublish(topic, payloadStr, retain));
+    }
+    disconnect() {
+      clearInterval(this.pingTimer);
+      if (this.ws) {
+        try { if (this.ws.readyState === 1) this.ws.send(new Uint8Array([0xe0, 0x00])); } catch (_) {}
+        try { this.ws.close(); } catch (_) {}
+      }
+      this.ws = null;
+    }
+  }
+
+  // ===== Generic State & Auto-Discovery =====
+  const PROJECTS_KEY = "mqtt_generic_projects_v1";
+  const ACTIVE_KEY = "mqtt_generic_active_project_v1";
+  const DEFAULT_PROJECT = { id: "generic", name: "Generic MQTT", broker: "wss://broker.emqx.io:8084/mqtt", topic: "myproject/#", defaultProject: true };
+  const MAX_MESSAGES = 500;
+  const ID_KEYS = ["mac", "mac_address", "device_id", "deviceId", "id", "client_id", "clientId", "node_id", "nodeId"];
+  const TARGET_KEYS = ["peer_mac", "target_mac", "device_mac", "relay_mac", "main_mac", "controller_mac", "target_id", "peer_id", "to"];
+  const ROLE_KEYS = ["role", "source", "origin", "sender", "from", "device_type"];
+  const CLIENT_TAGS = new Set(["webapp", "web_app", "web", "app", "cloud", "dashboard", "server", "backend", "client", "ui"]);
+  const SKIP_KEYS = new Set([...ID_KEYS, ...TARGET_KEYS, ...ROLE_KEYS, "sn", "serial_number", "msg_type", "type", "payload", "d&t", "timestamp", "ts", "event", "ack_for", "command", "cmd", "command_id", "command_type", "msgId", "msg_id"]);
+
+  const $ = id => document.getElementById(id);
+  const escHtml = s => String(s).replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;").replace(/"/g,"&quot;").replace(/'/g,"&#39;");
+  const normId = s => String(s || "").trim().toUpperCase();
+  const emptyStats = () => ({ total: 0, client: 0, telemetry: 0, cmd: 0, ack: 0, heartbeat: 0 });
+
+  let projects = [];
+  let activeProject = { ...DEFAULT_PROJECT };
+  let isNewDrawer = true;
+
+  let client = null, paused = false;
+  let messages = [], selectedMsgId = null, typeFilter = "all", dirFilter = "ALL", jsonPretty = true, cardViewMode = "json", selectedNodeId = "ALL", seq = 0;
+  const stats = { ...emptyStats(), rx: 0, tx: 0 };
+  const nodes = [];          // [{ id, name, topic, matchId, isClient }]
+  const nodeStats = new Map(); // id -> { pkts, lastMs, online, fields: {} }
+
+  function loadProjects() {
+    let saved = [];
+    try {
+      const raw = localStorage.getItem(PROJECTS_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed)) saved = parsed.filter(p => p && p.id && p.name);
+      }
+    } catch (_) {}
+    const defSaved = saved.find(p => p.id === "generic");
+    const def = defSaved ? { ...DEFAULT_PROJECT, broker: defSaved.broker || DEFAULT_PROJECT.broker, topic: defSaved.topic || DEFAULT_PROJECT.topic } : { ...DEFAULT_PROJECT };
+    projects = [def, ...saved.filter(p => p.id !== "generic").map(p => ({ ...p, defaultProject: false }))];
+  }
+  function saveProjects() {
+    try { localStorage.setItem(PROJECTS_KEY, JSON.stringify(projects)); } catch (_) {}
+  }
+  function renderProjectSelect() {
+    const sel = $("projectSelect"); sel.innerHTML = "";
+    projects.forEach(p => {
+      const opt = document.createElement("option");
+      opt.value = p.id;
+      opt.textContent = p.name;
+      if (p.id === activeProject.id) opt.selected = true;
+      sel.appendChild(opt);
+    });
+  }
+  function applyProject(id) {
+    activeProject = projects.find(p => p.id === id) || projects[0];
+    try { localStorage.setItem(ACTIVE_KEY, activeProject.id); } catch (_) {}
+    renderProjectSelect();
+    $("appTitle").textContent = activeProject.name;
+    $("brokerUrl").value = activeProject.broker || DEFAULT_PROJECT.broker;
+    $("topicInput").value = activeProject.topic || DEFAULT_PROJECT.topic;
+    $("subTopicLabel").textContent = `Topic: ${$("topicInput").value}`;
+    $("deleteProjectBtn").disabled = activeProject.id === "generic";
+    $("deleteProjectBtn").title = activeProject.id === "generic" ? "Default project cannot be deleted" : `Delete "${activeProject.name}"`;
+    resetSession();
+  }
+  function resetSession() {
+    messages = []; selectedMsgId = null; selectedNodeId = "ALL";
+    Object.assign(stats, { ...emptyStats(), rx: 0, tx: 0 });
+    nodes.length = 0; nodeStats.clear();
+    $("brokerMetaLine").textContent = "Waiting for JSON…";
+    $("brokerJsonBox").textContent = "No JSON received or sent yet…";
+    $("brokerRxCnt").textContent = "← RX: 0";
+    $("brokerTxCnt").textContent = "→ TX: 0";
+    renderStats(); renderGraph(); renderStream();
+  }
+
+  function firstVal(obj, keys) {
+    if (!obj) return "";
+    for (const k of keys) { if (obj[k] !== undefined && obj[k] !== null && obj[k] !== "") return String(obj[k]); }
+    return "";
+  }
+  function syntaxJson(raw) {
+    const str = typeof raw === "string" ? raw : JSON.stringify(raw, null, 2);
+    return str.replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;")
+      .replace(/("(\\u[a-zA-Z0-9]{4}|\\[^u]|[^\\"])*"(\s*:)?|\b(true|false|null)\b|-?\d+(?:\.\d*)?(?:[eE][+\-]?\d+)?)/g, m => {
+        if (/^"/.test(m)) return /:$/.test(m) ? `<span class="j-key">${m}</span>` : `<span class="j-str">${m}</span>`;
+        if (/true|false/.test(m)) return `<span class="j-bool">${m}</span>`;
+        return `<span class="j-num">${m}</span>`;
+      });
+  }
+
+  function classify(topic, json) {
+    const devId = normId(firstVal(json, ID_KEYS));
+    const targetId = normId(firstVal(json, TARGET_KEYS));
+    const roleTag = firstVal(json, ROLE_KEYS).toLowerCase();
+    const isClient = CLIENT_TAGS.has(roleTag);
+    const mt = String(json?.msg_type || json?.type || "").toLowerCase();
+    const ev = String(json?.event || "").toLowerCase();
+    const cmd = String(json?.command || json?.cmd || (json?.command_id !== undefined ? `CMD_${json.command_id}` : ""));
+    const pl = (json?.payload && typeof json.payload === "object" && !Array.isArray(json.payload)) ? json.payload : {};
+
+    let cat = "other";
+    if (ev) cat = "event";
+    else if (mt === "heartbeat" || mt === "hb" || mt === "ping") cat = "heartbeat";
+    else if (mt === "status" || mt === "lwt") cat = "status";
+    else if (mt === "ack" || ("status" in json && mt !== "status" && mt !== "cmd")) cat = "ack";
+    else if (mt === "cmd" || mt === "command" || (json?.command_id !== undefined && mt !== "telemetry" && mt !== "ack")) cat = "cmd";
+    else if (mt === "telemetry" || mt === "data" || mt === "sensor" || Object.keys(json).some(k => !SKIP_KEYS.has(k) && typeof json[k] !== "object")) cat = "telemetry";
+
+    const parts = [];
+    if (cmd) parts.push(cmd);
+    if (ev) parts.push(ev);
+    if (mt === "status" && json?.status !== undefined) parts.push(`status:${json.status}`);
+    if (cat === "ack" && "status" in json && mt !== "status") parts.push(`status=${json.status}`);
+    Object.keys(json).filter(k => !SKIP_KEYS.has(k) && typeof json[k] !== "object").slice(0, 3)
+      .forEach(k => parts.push(`${k}=${json[k]}`));
+    if (!parts.length && Object.keys(pl).length) {
+      Object.keys(pl).filter(k => typeof pl[k] !== "object").slice(0, 3).forEach(k => parts.push(`${k}=${pl[k]}`));
+    }
+    if (!parts.length) parts.push(topic.split("/").slice(-1)[0] || topic);
+
+    return { devId, targetId, isClient, cat, cmd, summary: parts.join(" · ") };
+  }
+
+  function inferNodeKey(topic, info) {
+    if (info.devId) return info.devId;
+    if (info.isClient) return "WEBAPP";
+    const segs = String(topic || "").split("/").filter(Boolean);
+    if (segs.length >= 3) return segs[2].toUpperCase();
+    if (segs.length >= 1) return segs[segs.length - 1].toUpperCase();
+    return "DEVICE";
+  }
+  function getOrCreateNode(topic, info) {
+    const key = inferNodeKey(topic, info);
+    const id = "n_" + key.replace(/[^a-zA-Z0-9_-]+/g, "_");
+    let n = nodes.find(x => x.id === id);
+    if (!n) {
+      n = { id, name: key, topic, matchId: info.devId || key, isClient: info.isClient };
+      nodes.push(n);
+    } else if (topic) {
+      n.topic = topic;
+    }
+    return n;
+  }
+
+  function renderStats() {
+    $("stTotal").textContent = String(stats.total);
+    $("stClient").textContent = String(stats.client);
+    $("stTelem").textContent = String(stats.telemetry);
+    $("stCmd").textContent = String(stats.cmd);
+    $("stAck").textContent = String(stats.ack);
+    $("stHb").textContent = String(stats.heartbeat);
+    $("stDev").textContent = String(nodes.length);
+    $("cntAll").textContent = String(stats.total);
+    $("cntRx").textContent = String(stats.rx || 0);
+    $("cntTx").textContent = String(stats.tx || 0);
+  }
+
+  function renderGraph() {
+    const container = $("graph"), box = $("graphNodes"), svg = $("wireSvg");
+    const subTopic = $("topicInput").value.trim() || "#";
+    try { $("brokerHost").textContent = new URL($("brokerUrl").value.trim()).host || "MQTT Broker"; } catch (_) { $("brokerHost").textContent = "MQTT Broker"; }
+    $("brokerSub").textContent = subTopic;
+    $("activeTopicLabel").textContent = `Topic: ${subTopic}`;
+
+    const count = nodes.length;
+    const w = container.clientWidth || 980;
+    const isStacked = window.innerWidth <= 960 || w < 880;
+    const cardW = Math.min(265, Math.max(210, Math.floor((w - 340) / 2)));
+    const cardHalf = cardW / 2;
+    const h = isStacked ? 0 : (count <= 2 ? 380 : count <= 4 ? 540 : count <= 6 ? 670 : 770);
+    container.style.minHeight = isStacked ? "0px" : (h + "px");
+    const cx = w / 2, cy = h / 2;
+    const rx = Math.max(cardHalf + 170, Math.min(w / 2 - cardHalf - 16, 465));
+    const ry = Math.max(170, h / 2 - 122);
+
+    box.innerHTML = ""; svg.innerHTML = "";
+    const chips = $("filterChips"); chips.innerHTML = "";
+    const allChip = document.createElement("button");
+    allChip.className = `node-chip ${selectedNodeId === "ALL" ? "active" : ""}`;
+    allChip.textContent = `ALL (${count})`;
+    allChip.onclick = () => { selectedNodeId = "ALL"; renderGraph(); renderStream(); };
+    chips.appendChild(allChip);
+
+    nodes.forEach((n, i) => {
+      let x = cx, y = cy;
+      if (!isStacked) {
+        if (count === 1) { x = cx + Math.min(rx, w / 2 - cardHalf - 16); }
+        else if (count === 2) { x = cx + (i === 0 ? -Math.min(rx, w / 2 - cardHalf - 16) : Math.min(rx, w / 2 - cardHalf - 16)); }
+        else {
+          const a = -Math.PI / 2 + (2 * Math.PI * i) / count;
+          x = cx + rx * Math.cos(a); y = cy + ry * Math.sin(a);
+        }
+        x = Math.max(cardHalf + 10, Math.min(w - cardHalf - 10, x));
+        y = Math.max(118, Math.min(h - 118, y));
+
+        const path = document.createElementNS("http://www.w3.org/2000/svg", "path");
+        path.setAttribute("d", `M ${cx} ${cy} L ${x} ${y}`);
+        path.setAttribute("fill", "none");
+        path.setAttribute("stroke", n.isClient ? "rgba(124,58,237,0.62)" : "rgba(2,132,199,0.6)");
+        path.setAttribute("stroke-width", "2.2");
+        path.setAttribute("stroke-dasharray", "6 5");
+        path.setAttribute("class", "dash-flow");
+        svg.appendChild(path);
+      }
+
+      const st = nodeStats.get(n.id) || { pkts: 0, lastMs: null, online: true, fields: {}, lastJson: null, lastRaw: "", lastDir: "RX" };
+      const bCls = st.online === false ? "offline" : st.pkts > 0 ? "online" : "";
+      const bTxt = st.online === false ? "OFFLINE" : st.pkts > 0 ? "ONLINE" : "WAIT";
+
+      let bodyHtml = "";
+      if (cardViewMode === "kv") {
+        // Flatten EVERY key from the latest JSON (no 4-box limit!)
+        const flat = [];
+        const walk = (obj, prefix = "") => {
+          if (!obj || typeof obj !== "object") return;
+          Object.entries(obj).forEach(([k, v]) => {
+            const key = prefix ? `${prefix}.${k}` : k;
+            if (v !== null && typeof v === "object" && !Array.isArray(v)) walk(v, key);
+            else flat.push([key, Array.isArray(v) ? JSON.stringify(v) : String(v)]);
+          });
+        };
+        if (st.lastJson && typeof st.lastJson === "object") walk(st.lastJson);
+        else Object.entries(st.fields).forEach(([k, v]) => flat.push([k, String(v)]));
+        bodyHtml = flat.length
+          ? `<div class="node-kv-scroll">${flat.map(([k, v]) => `<div class="node-kv-row"><span title="${escHtml(k)}">${escHtml(k)}</span><strong title="${escHtml(v)}">${escHtml(v)}</strong></div>`).join("")}</div>`
+          : `<pre class="node-json">Waiting for JSON…</pre>`;
+      } else {
+        const rawTxt = st.lastJson !== null && st.lastJson !== undefined
+          ? JSON.stringify(st.lastJson, null, 2)
+          : (st.lastRaw || "Waiting for JSON…");
+        bodyHtml = `<pre class="node-json">${st.pkts > 0 ? syntaxJson(rawTxt) : escHtml(rawTxt)}</pre>`;
+      }
+
+      const card = document.createElement("article");
+      card.className = `node-card ${n.isClient ? "client-card" : ""} ${selectedNodeId === n.id ? "selected" : ""} ${st.online === false ? "is-offline" : ""}`;
+      card.id = `gn_${n.id}`; card.dataset.cx = String(x); card.dataset.cy = String(y);
+      if (!isStacked) { card.style.left = x + "px"; card.style.top = y + "px"; card.style.width = cardW + "px"; }
+      card.innerHTML = `
+        <div class="dev-top">
+          <div style="min-width:0;">
+            <div class="dev-name">${escHtml(n.name)}${n.isClient ? '<span class="app-tag">APP</span>' : ""}</div>
+            <div class="dev-topic" title="${escHtml(n.topic)}">${escHtml(n.topic)}</div>
+          </div>
+          <span class="st-badge ${bCls}">${bTxt}</span>
+        </div>
+        ${bodyHtml}
+        <div class="dev-foot"><span>${st.lastDir || "RX"} · Pkts: ${st.pkts}</span><span id="ga_${n.id}">${st.lastMs ? "Last: " + Math.round((Date.now() - st.lastMs) / 1000) + "s ago" : "Last: never"}</span></div>
+      `;
+      card.onclick = () => { selectedNodeId = (selectedNodeId === n.id ? "ALL" : n.id); renderGraph(); renderStream(); };
+      box.appendChild(card);
+
+      const chip = document.createElement("button");
+      chip.className = `node-chip ${selectedNodeId === n.id ? "active" : ""}`;
+      chip.textContent = `${n.name} (${st.pkts})`;
+      chip.onclick = () => { selectedNodeId = n.id; renderGraph(); renderStream(); };
+      chips.appendChild(chip);
+    });
+
+    const act = nodes.find(n => n.id === selectedNodeId);
+    $("activeNodeLabel").textContent = act ? act.name : (count ? `ALL DISCOVERED (${count} devices)` : "WAITING FOR DEVICES…");
+    renderSendTopicChips();
+    try { $("sendBrokerHost").textContent = new URL($("brokerUrl").value.trim()).host || "MQTT Broker"; } catch (_) { $("sendBrokerHost").textContent = "MQTT Broker"; }
+  }
+
+  function animatePacket(srcId, dstId, cls, label) {
+    const container = $("graph"), w = container.clientWidth || 0;
+    if (window.innerWidth <= 960 || w < 880) return;
+    const h = container.clientHeight || 320, cx = w / 2, cy = h / 2;
+    const fly = (x1, y1, x2, y2) => {
+      const el = document.createElement("div");
+      el.className = `packet ${cls}`; el.textContent = label;
+      el.style.left = x1 + "px"; el.style.top = y1 + "px";
+      container.appendChild(el);
+      const t0 = performance.now(), dur = 480;
+      function step(now) {
+        const t = Math.min(1, (now - t0) / dur), e = t < 0.5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2;
+        el.style.left = (x1 + (x2 - x1) * e) + "px";
+        el.style.top = (y1 + (y2 - y1) * e - Math.sin(Math.PI * t) * 12) + "px";
+        if (t < 1) requestAnimationFrame(step); else { el.style.opacity = "0"; setTimeout(() => el.remove(), 160); }
+      }
+      requestAnimationFrame(step);
+    };
+    const s = $(`gn_${srcId}`); if (!s) return;
+    fly(Number(s.dataset.cx), Number(s.dataset.cy), cx, cy);
+    const br = $("brokerNode"); br.classList.remove("pulse"); void br.offsetWidth; br.classList.add("pulse");
+    setTimeout(() => br.classList.remove("pulse"), 520);
+    if (dstId && dstId !== srcId) {
+      const d = $(`gn_${dstId}`);
+      if (d) setTimeout(() => fly(cx, cy, Number(d.dataset.cx), Number(d.dataset.cy)), 320);
+    }
+  }
+
+  function handleIncoming(topic, raw, meta = { qos: 0, retain: false, dup: false, bytes: raw.length }, dir = "RX") {
+    let parsed = null; try { parsed = JSON.parse(raw); } catch (_) { parsed = null; }
+    const jsonObj = (parsed && typeof parsed === "object" && !Array.isArray(parsed)) ? parsed : null;
+    const info = jsonObj ? classify(topic, jsonObj) : { devId: "", targetId: "", isClient: false, cat: "other", cmd: "", summary: String(raw).slice(0, 70) };
+
+    const node = getOrCreateNode(topic, info);
+    let st = nodeStats.get(node.id);
+    if (!st) { st = { pkts: 0, lastMs: null, online: true, fields: {}, lastJson: null, lastRaw: "", lastDir: dir }; nodeStats.set(node.id, st); }
+    st.pkts++; st.lastMs = Date.now();
+    st.lastJson = parsed;
+    st.lastRaw = raw;
+    st.lastDir = dir;
+    if (jsonObj) {
+      Object.entries(jsonObj).forEach(([k, v]) => { if (v !== null && typeof v !== "object") st.fields[k] = v; });
+      if (jsonObj.payload && typeof jsonObj.payload === "object" && !Array.isArray(jsonObj.payload)) {
+        Object.entries(jsonObj.payload).forEach(([k, v]) => { if (v !== null && typeof v !== "object") st.fields[k] = v; });
+      }
+      if (String(jsonObj.msg_type || "").toLowerCase() === "status") st.online = String(jsonObj.status).toLowerCase() === "online";
+      else st.online = true;
+    }
+
+    stats.total++;
+    if (dir === "TX") stats.tx = (stats.tx || 0) + 1;
+    else stats.rx = (stats.rx || 0) + 1;
+    if (info.isClient) stats.client++;
+    if (info.cat === "telemetry" || info.cat === "event") stats.telemetry++;
+    if (info.cat === "cmd") stats.cmd++;
+    if (info.cat === "ack") stats.ack++;
+    if (info.cat === "heartbeat") stats.heartbeat++;
+
+    const item = { id: ++seq, dir, ts: new Date(), timeStr: new Date().toLocaleTimeString("en-GB", { hour12: false }), topic, raw, json: parsed, meta, info, nodeId: node.id, nodeName: node.name };
+    renderStats();
+    const bCls = dir === "TX" ? "tx" : "rx";
+    const bTxt = dir === "TX" ? "→ TX" : "← RX";
+    $("brokerMetaLine").innerHTML = `<span class="m-dir ${bCls}">${bTxt}</span> <strong>${escHtml(node.name)}</strong> · <span title="${escHtml(topic)}">${escHtml(topic)}</span>`;
+    const bJsonStr = parsed !== null ? JSON.stringify(parsed, null, 2) : String(raw);
+    $("brokerJsonBox").innerHTML = syntaxJson(bJsonStr);
+    $("brokerRxCnt").textContent = `← RX: ${stats.rx || 0}`;
+    $("brokerTxCnt").textContent = `→ TX: ${stats.tx || 0}`;
+    const brNode = $("brokerNode");
+    brNode.classList.remove("pulse", "pulse-tx"); void brNode.offsetWidth;
+    brNode.classList.add(dir === "TX" ? "pulse-tx" : "pulse");
+    setTimeout(() => brNode.classList.remove("pulse", "pulse-tx"), 550);
+    renderGraph();
+
+    const target = info.targetId ? nodes.find(n => normId(n.matchId) === info.targetId || n.name.toUpperCase() === info.targetId) : null;
+    if (selectedNodeId === "ALL" || selectedNodeId === node.id || (target && selectedNodeId === target.id)) {
+      animatePacket(node.id, target ? target.id : null, info.isClient ? "client" : info.cat, `${dir}: ${info.cmd || info.cat}`);
+    }
+
+    if (paused) return;
+    messages.unshift(item); if (messages.length > MAX_MESSAGES) messages.pop();
+    renderStream();
+  }
+
+  function renderStream() {
+    const q = $("searchBox").value.trim().toLowerCase();
+    const filtered = messages.filter(m => {
+      if (selectedNodeId !== "ALL" && m.nodeId !== selectedNodeId) return false;
+      if (dirFilter !== "ALL" && m.dir !== dirFilter) return false;
+      if (typeFilter === "client") { if (!m.info.isClient) return false; }
+      else if (typeFilter !== "all" && m.info.cat !== typeFilter) return false;
+      if (q && !(m.topic.toLowerCase().includes(q) || m.raw.toLowerCase().includes(q))) return false;
+      return true;
+    });
+    const list = $("streamList");
+    if (!filtered.length) {
+      list.innerHTML = `<div class="empty">${messages.length ? "No JSON packets match current filter." : "Waiting for JSON messages on " + escHtml($("topicInput").value) + "…"}</div>`;
+      return;
+    }
+    list.innerHTML = "";
+    filtered.slice(0, 300).forEach(m => {
+      const row = document.createElement("div");
+      const dCls = m.dir === "TX" ? "tx" : "rx";
+      const dTxt = m.dir === "TX" ? "→ TX" : "← RX";
+      const jsonText = m.json !== null ? (jsonPretty ? JSON.stringify(m.json, null, 2) : JSON.stringify(m.json)) : m.raw;
+      const qosTag = `QoS ${m.meta.qos || 0}${m.meta.retain ? " · RETAIN" : ""}`;
+      row.className = `msg-row dir-${dCls} ${selectedMsgId === m.id ? "selected" : ""}`;
+      row.innerHTML = `
+        <div class="msg-meta">
+          <span class="m-time">${escHtml(m.timeStr)}</span>
+          <span class="m-dir ${dCls}">${dTxt}</span>
+          <span class="m-role ${m.info.isClient ? "is-client" : ""}" title="${escHtml(m.nodeName)}">${escHtml(m.nodeName)}</span>
+          <span class="m-type t-${escHtml(m.info.cat)}">${escHtml(m.info.cat)}</span>
+          <span class="m-topic" title="${escHtml(m.topic)}">${escHtml(m.topic)}</span>
+          <span class="m-time">${qosTag}</span>
+          <span class="m-len">${m.meta.bytes || m.raw.length}B</span>
+          <button class="btn sm" style="padding:1px 6px; font-size:9.5px;" data-act="copy">Copy</button>
+        </div>
+        <pre class="m-json-inline ${jsonPretty ? "" : "compact"}">${syntaxJson(jsonText)}</pre>
+      `;
+      row.querySelector('[data-act="copy"]').onclick = async ev => {
+        ev.stopPropagation();
+        try { await navigator.clipboard.writeText(m.json !== null ? JSON.stringify(m.json, null, 2) : m.raw); ev.target.textContent = "✓"; setTimeout(() => ev.target.textContent = "Copy", 1000); } catch (_) {}
+      };
+      row.onclick = () => selectMessage(m.id, true);
+      list.appendChild(row);
+    });
+  }
+
+  function selectMessage(id, rerender = true) {
+    selectedMsgId = id; const m = messages.find(x => x.id === id); if (!m) return;
+    $("sendTopicInput").value = m.topic;
+    $("sendJsonBox").value = m.json !== null ? JSON.stringify(m.json, null, 2) : m.raw;
+    $("sendStatusTxt").textContent = `Loaded ${m.dir} packet from ${m.nodeName} (${m.timeStr}) into sender.`;
+    if (rerender) renderStream();
+  }
+
+  function setConnUI(state, text) {
+    const pill = $("connPill"); pill.className = "pill";
+    if (state === "live") pill.classList.add("live"); else if (state === "connecting" || state === "connected") pill.classList.add("connecting"); else if (state === "error") pill.classList.add("err");
+    $("connStateText").textContent = state.toUpperCase(); $("connDetail").textContent = text;
+    const active = (state === "live" || state === "connecting" || state === "connected");
+    $("connectBtn").disabled = active; $("disconnectBtn").disabled = !active;
+  }
+
+  // ===== Project Events =====
+  $("projectSelect").onchange = e => { applyProject(e.target.value); };
+  $("newProjectBtn").onclick = () => {
+    isNewDrawer = true; $("projDrawerTitle").textContent = "New / Open Project"; $("projNameInput").value = "";
+    $("projMsg").textContent = "Enter a name to create a project or jump to an existing one.";
+    $("projectDrawer").classList.remove("hidden"); setTimeout(() => $("projNameInput").focus(), 40);
+  };
+  $("renameProjectBtn").onclick = () => {
+    if (activeProject.id === "generic") { $("newProjectBtn").click(); return; }
+    isNewDrawer = false; $("projDrawerTitle").textContent = "Rename Project"; $("projNameInput").value = activeProject.name;
+    $("projMsg").textContent = "Enter a new name for this project.";
+    $("projectDrawer").classList.remove("hidden"); setTimeout(() => $("projNameInput").focus(), 40);
+  };
+  $("closeProjectBtn").onclick = () => $("projectDrawer").classList.add("hidden");
+  function submitProject() {
+    const name = $("projNameInput").value.trim();
+    if (!name) { $("projMsg").textContent = "Please enter a project name."; return; }
+    const existing = projects.find(p => p.name.toLowerCase() === name.toLowerCase());
+    if (existing && (isNewDrawer || existing.id !== activeProject.id)) {
+      $("projectDrawer").classList.add("hidden"); applyProject(existing.id); return;
+    }
+    if (!isNewDrawer && activeProject.id !== "generic") {
+      activeProject.name = name; saveProjects(); renderProjectSelect(); $("appTitle").textContent = name;
+      $("projectDrawer").classList.add("hidden"); return;
+    }
+    const slug = name.toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_|_$/g, "") || "project";
+    const p = { id: `proj_${slug}_${Date.now().toString(36).slice(-4)}`, name, broker: $("brokerUrl").value.trim() || DEFAULT_PROJECT.broker, topic: `${slug}/#`, defaultProject: false };
+    projects.push(p); saveProjects(); $("projectDrawer").classList.add("hidden"); applyProject(p.id);
+  }
+  $("saveProjectBtn").onclick = submitProject;
+  $("projNameInput").onkeydown = e => { if (e.key === "Enter") submitProject(); };
+  $("deleteProjectBtn").onclick = () => {
+    if (activeProject.id === "generic") return;
+    if (!confirm(`Delete project "${activeProject.name}"?`)) return;
+    projects = projects.filter(p => p.id !== activeProject.id);
+    saveProjects(); applyProject("generic");
+  };
+  $("exportProjectBtn").onclick = () => {
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(new Blob([JSON.stringify(activeProject, null, 2)], { type: "application/json" }));
+    a.download = `mqtt_project_${activeProject.id}.json`; a.click(); URL.revokeObjectURL(a.href);
+  };
+  $("importProjectBtn").onclick = () => $("importProjectFile").click();
+  $("importProjectFile").onchange = async e => {
+    const f = e.target.files?.[0]; if (!f) return;
+    try {
+      const obj = JSON.parse(await f.text());
+      if (!obj || typeof obj !== "object" || !obj.name) throw new Error("Missing project name");
+      const id = obj.id && obj.id !== "generic" ? obj.id : `imp_${Date.now().toString(36)}`;
+      const p = { id, name: String(obj.name), broker: String(obj.broker || DEFAULT_PROJECT.broker), topic: String(obj.topic || "myproject/#"), defaultProject: false };
+      projects = projects.filter(x => x.id !== id); projects.push(p); saveProjects(); applyProject(id);
+    } catch (err) { setConnUI("error", "Import failed: " + err.message); }
+    e.target.value = "";
+  };
+
+  // ===== Connection Events =====
+  $("presetUrl").onchange = e => { $("brokerUrl").value = e.target.value; activeProject.broker = e.target.value; saveProjects(); renderGraph(); };
+  $("brokerUrl").onchange = () => { activeProject.broker = $("brokerUrl").value.trim(); saveProjects(); renderGraph(); };
+  $("topicInput").onchange = () => { activeProject.topic = $("topicInput").value.trim(); $("subTopicLabel").textContent = `Topic: ${activeProject.topic}`; saveProjects(); renderGraph(); };
+
+  $("connectBtn").onclick = () => {
+    const url = $("brokerUrl").value.trim(), topic = $("topicInput").value.trim() || "#";
+    activeProject.broker = url; activeProject.topic = topic; saveProjects();
+    $("subTopicLabel").textContent = `Topic: ${topic}`; renderGraph();
+    client = new MiniMqttWs(url, { topic, user: $("userInput").value.trim(), pass: $("passInput").value, onState: setConnUI, onMessage: handleIncoming, onError: err => setConnUI("error", err) });
+    client.connect();
+  };
+  $("disconnectBtn").onclick = () => { if (client) client.disconnect(); client = null; setConnUI("disconnected", "Disconnected by user."); };
+
+  // ===== Broker → Topic JSON Publisher Events (Locked by default) =====
+  const SENDER_PRESETS = {
+    GET_STATUS: { source: "broker", msg_type: "cmd", command: "GET_STATUS" },
+    SET_ON:     { source: "broker", msg_type: "cmd", command: "SET_STATE", value: 1 },
+    SET_OFF:    { source: "broker", msg_type: "cmd", command: "SET_STATE", value: 0 },
+    PING:       { source: "broker", msg_type: "heartbeat", command: "PING" }
+  };
+  function renderSendTopicChips() {
+    const box = $("sendTopicChips"); box.innerHTML = "";
+    const topics = [...new Set(nodes.map(n => n.topic).filter(Boolean))];
+    if (!topics.length) return;
+    const lbl = document.createElement("span");
+    lbl.style.cssText = "font-size:10px; color:var(--muted); font-weight:700;";
+    lbl.textContent = "Topics:";
+    box.appendChild(lbl);
+    topics.slice(0, 10).forEach(t => {
+      const chip = document.createElement("button");
+      chip.className = "node-chip";
+      chip.textContent = t;
+      chip.onclick = () => { $("sendTopicInput").value = t; };
+      box.appendChild(chip);
+    });
+  }
+  function openBrokerSender(scrollToIt = false) {
+    const c = $("senderCard");
+    try { $("sendBrokerHost").textContent = new URL($("brokerUrl").value.trim()).host || "MQTT Broker"; } catch (_) { $("sendBrokerHost").textContent = "MQTT Broker"; }
+    const base = $("topicInput").value.replace(/[#\+].*$/, "").replace(/\/$/, "") || "myproject";
+    if (!$("sendTopicInput").value.trim()) $("sendTopicInput").value = `${base}/cmd`;
+    if (!$("sendJsonBox").value.trim()) $("sendJsonBox").value = JSON.stringify(SENDER_PRESETS.GET_STATUS, null, 2);
+    renderSendTopicChips();
+    if (scrollToIt) { c.scrollIntoView({ behavior: "smooth", block: "center" }); setTimeout(() => $("sendTopicInput").focus(), 220); }
+  }
+  function animateBrokerToTopic(topic, label) {
+    const container = $("graph"), w = container.clientWidth || 0;
+    if (window.innerWidth <= 960 || w < 880) return;
+    const h = container.clientHeight || 360, cx = w / 2, cy = h / 2;
+    const targets = nodes.filter(n => n.topic === topic || (topic && n.name && topic.toUpperCase().includes(n.name.toUpperCase())));
+    targets.forEach(t => {
+      const dst = $(`gn_${t.id}`); if (!dst) return;
+      const x1 = cx, y1 = cy, x2 = Number(dst.dataset.cx), y2 = Number(dst.dataset.cy);
+      const el = document.createElement("div");
+      el.className = "packet cmd"; el.textContent = label;
+      el.style.left = x1 + "px"; el.style.top = y1 + "px";
+      container.appendChild(el);
+      const t0 = performance.now(), dur = 480;
+      function step(now) {
+        const p = Math.min(1, (now - t0) / dur), e = p < 0.5 ? 2 * p * p : 1 - Math.pow(-2 * p + 2, 2) / 2;
+        el.style.left = (x1 + (x2 - x1) * e) + "px";
+        el.style.top = (y1 + (y2 - y1) * e - Math.sin(Math.PI * p) * 12) + "px";
+        if (p < 1) requestAnimationFrame(step); else { el.style.opacity = "0"; setTimeout(() => el.remove(), 160); }
+      }
+      requestAnimationFrame(step);
+    });
+  }
+  function recordBrokerTx(topic, payload, parsed, retain) {
+    const info = classify(topic, parsed && typeof parsed === "object" && !Array.isArray(parsed) ? parsed : {});
+    info.isClient = false;
+    stats.total++;
+    stats.tx = (stats.tx || 0) + 1;
+    if (info.cat === "telemetry" || info.cat === "event") stats.telemetry++;
+    if (info.cat === "cmd") stats.cmd++;
+    if (info.cat === "ack") stats.ack++;
+    if (info.cat === "heartbeat") stats.heartbeat++;
+    renderStats();
+    $("brokerMetaLine").innerHTML = `<span class="m-dir tx">→ TX</span> <strong>BROKER</strong> · <span title="${escHtml(topic)}">${escHtml(topic)}</span>`;
+    $("brokerJsonBox").innerHTML = syntaxJson(JSON.stringify(parsed, null, 2));
+    $("brokerRxCnt").textContent = `← RX: ${stats.rx || 0}`;
+    $("brokerTxCnt").textContent = `→ TX: ${stats.tx || 0}`;
+    const brNode = $("brokerNode");
+    brNode.classList.remove("pulse", "pulse-tx"); void brNode.offsetWidth;
+    brNode.classList.add("pulse-tx");
+    setTimeout(() => brNode.classList.remove("pulse", "pulse-tx"), 550);
+    animateBrokerToTopic(topic, `TX: ${info.cmd || info.cat}`);
+
+    const item = {
+      id: ++seq, dir: "TX", ts: new Date(),
+      timeStr: new Date().toLocaleTimeString("en-GB", { hour12: false }),
+      topic, raw: payload, json: parsed,
+      meta: { qos: 0, retain: !!retain, dup: false, bytes: payload.length },
+      info, nodeId: "__BROKER__", nodeName: "BROKER"
+    };
+    if (!paused) {
+      messages.unshift(item); if (messages.length > MAX_MESSAGES) messages.pop();
+      renderStream();
+    }
+  }
+  $("brokerSendBtn").onclick = () => openBrokerSender(true);
+  $("formatSendJsonBtn").onclick = () => {
+    try {
+      const obj = JSON.parse($("sendJsonBox").value.trim());
+      $("sendJsonBox").value = JSON.stringify(obj, null, 2);
+      $("sendStatusTxt").textContent = "JSON formatted cleanly.";
+    } catch (e) {
+      $("sendStatusTxt").textContent = "Invalid JSON: " + e.message;
+    }
+  };
+  document.querySelectorAll(".p-btn").forEach(b => b.onclick = () => {
+    $("sendJsonBox").value = JSON.stringify(SENDER_PRESETS[b.dataset.preset] || SENDER_PRESETS.GET_STATUS, null, 2);
+  });
+  $("unlockSendChk").onchange = e => {
+    const u = e.target.checked;
+    $("sendJsonBtn").disabled = !u; $("unlockWrap").classList.toggle("unlocked", u);
+    $("unlockSendTxt").textContent = u ? "Publish Unlocked" : "Unlock Publish";
+    $("senderModeTag").textContent = u ? "PUBLISH ENABLED" : "LOCKED · READ-ONLY";
+    $("modePill").textContent = u ? "SEND ENABLED" : "READ-ONLY";
+  };
+  $("sendJsonBtn").onclick = () => {
+    if (!$("unlockSendChk").checked) return;
+    const topic = $("sendTopicInput").value.trim(), raw = $("sendJsonBox").value.trim();
+    const retain = $("sendRetainChk").checked;
+    if (!topic) { $("sendStatusTxt").textContent = "Error: Enter a target topic."; return; }
+    let parsed; try { parsed = JSON.parse(raw); } catch (e) { $("sendStatusTxt").textContent = "Invalid JSON: " + e.message; return; }
+    const payload = JSON.stringify(parsed);
+    if (client && client.ws && client.ws.readyState === 1) {
+      try {
+        client.publish(topic, payload, retain);
+        recordBrokerTx(topic, payload, parsed, retain);
+        $("sendStatusTxt").textContent = `Published (TX${retain ? ", retain" : ""}) ${payload.length}B from Broker → ${topic}`;
+      } catch (e) { $("sendStatusTxt").textContent = "Publish error: " + e.message; }
+    } else $("sendStatusTxt").textContent = "Connect Live to MQTT broker before sending.";
+  };
+
+  // ===== Stream & Timer Events =====
+  $("pauseBtn").onclick = () => { paused = !paused; $("pauseBtn").textContent = paused ? "▶ Resume" : "❚❚ Pause"; };
+  $("clearBtn").onclick = resetSession;
+  $("copyBtn").onclick = async () => {
+    const txt = $("sendJsonBox").value; if (!txt) return;
+    try { await navigator.clipboard.writeText(txt); $("copyBtn").textContent = "✓ Copied"; setTimeout(() => $("copyBtn").textContent = "Copy JSON", 1200); } catch (_) {}
+  };
+  $("exportCaptureBtn").onclick = () => {
+    const out = messages.map(m => ({ time: m.ts.toISOString(), direction: m.dir, topic: m.topic, node: m.nodeName, type: m.info.cat, payload: m.json !== null ? m.json : m.raw }));
+    const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([JSON.stringify(out, null, 2)], { type: "application/json" }));
+    a.download = `mqtt_capture_${activeProject.id}.json`; a.click(); URL.revokeObjectURL(a.href);
+  };
+  $("cardViewBtn").onclick = () => {
+    cardViewMode = cardViewMode === "json" ? "kv" : "json";
+    $("cardViewBtn").textContent = cardViewMode === "json" ? "Cards: Full JSON" : "Cards: All Fields";
+    renderGraph();
+  };
+  $("jsonFormatBtn").onclick = () => {
+    jsonPretty = !jsonPretty;
+    $("jsonFormatBtn").textContent = jsonPretty ? "Compact JSON" : "Pretty JSON";
+    renderStream();
+  };
+  document.querySelectorAll(".d-chip").forEach(b => b.onclick = () => {
+    dirFilter = b.dataset.dir;
+    document.querySelectorAll(".d-chip").forEach(x => x.classList.toggle("active", x === b));
+    renderStream();
+  });
+  $("searchBox").oninput = renderStream;
+  document.querySelectorAll(".f-chip").forEach(b => b.onclick = () => {
+    typeFilter = b.dataset.type; document.querySelectorAll(".f-chip").forEach(x => x.classList.toggle("active", x === b)); renderStream();
+  });
+
+  setInterval(() => {
+    const now = Date.now();
+    nodes.forEach(n => {
+      const st = nodeStats.get(n.id), el = $(`ga_${n.id}`);
+      if (el && st && st.lastMs) el.textContent = `Last: ${Math.round((now - st.lastMs) / 1000)}s ago`;
+    });
+  }, 1000);
+
+  // ===== Boot =====
+  loadProjects();
+  const qp = new URLSearchParams(location.search);
+  const savedActive = (() => { try { return localStorage.getItem(ACTIVE_KEY); } catch (_) { return null; } })();
+  applyProject(savedActive || "generic");
+  if (qp.get("broker")) $("brokerUrl").value = qp.get("broker");
+  if (qp.get("topic")) { $("topicInput").value = qp.get("topic"); $("subTopicLabel").textContent = `Topic: ${qp.get("topic")}`; }
+  if (qp.get("title")) $("appTitle").textContent = qp.get("title");
+  openBrokerSender(false);
+  renderGraph();
+  if (qp.get("autoconnect") === "1") setTimeout(() => $("connectBtn").click(), 250);
+
+  window.addEventListener("resize", renderGraph);
+  requestAnimationFrame(() => { renderGraph(); setTimeout(renderGraph, 120); });
+})();
+</script>
+</body>
+</html>
