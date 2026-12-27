@@ -153,11 +153,16 @@
     margin-bottom: 10px; padding-bottom: 8px; border-bottom: 1px solid var(--border); font-size: 11.5px; color: var(--dim);
   }
   .stage-banner strong { color: #0f172a; }
+  .graph-viewport {
+    position: relative; width: 100%; overflow: hidden; border-radius: 10px;
+  }
+  .graph-viewport.zoom-full { overflow: auto; -webkit-overflow-scrolling: touch; }
   .graph {
-    position: relative; width: 100%; min-height: 320px; overflow: hidden;
+    position: relative; width: 100%; min-height: 380px; overflow: hidden;
     background-image: radial-gradient(#e2e8f0 1px, transparent 1px);
     background-size: 20px 20px;
     border-radius: 10px;
+    transform-origin: top left;
   }
   .wire-svg { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; z-index: 1; }
   .dash-flow { animation: dashMove 1.4s linear infinite; }
@@ -235,13 +240,6 @@
   .st-badge.offline { color: #be123c; border-color: #fda4af; background: #fff1f2; }
   .dev-foot { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 9.5px; color: var(--muted); display: flex; justify-content: space-between; gap: 6px; border-top: 1px solid #e2e8f0; padding-top: 5px; }
 
-  @media (max-width: 960px) {
-    .graph { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 10px; min-height: 0 !important; background-image: none; overflow: visible; }
-    .graph .wire-svg { display: none; }
-    .broker-node { position: relative; left: auto !important; top: auto !important; transform: none !important; width: 100%; grid-column: 1 / -1; }
-    .node-card { position: relative; left: auto !important; top: auto !important; transform: none !important; width: 100%; }
-    #graphNodes { display: contents; }
-  }
   @media (max-width: 640px) {
     header { padding: 12px; }
     .brand h1 { font-size: 15px; }
@@ -251,7 +249,6 @@
     .field input, .field select, .proj-input, .search-input, textarea.json-send-box { font-size: 16px; }
     .stats-strip { grid-template-columns: repeat(2, minmax(0, 1fr)); }
     .stat strong { font-size: 16.5px; }
-    .graph { grid-template-columns: 1fr; }
     .main-grid { grid-template-columns: 1fr; }
     .card { min-height: 300px; }
     .stream-list { max-height: 420px; }
@@ -486,22 +483,25 @@
       <span id="activeTopicLabel" style="font-family:ui-monospace,SFMono-Regular,Menlo,monospace; font-size:10.5px;">Topic: myproject/#</span>
     </div>
 
-    <div class="graph" id="graph">
-      <svg class="wire-svg" id="wireSvg"></svg>
-      <div class="broker-node" id="brokerNode">
-        <h2 id="brokerHost">broker.emqx.io:8084</h2>
-        <p id="brokerSub">myproject/#</p>
-        <div class="broker-meta" id="brokerMetaLine">Waiting for JSON…</div>
-        <pre class="broker-json" id="brokerJsonBox">No JSON received or sent yet…</pre>
-        <div class="broker-counts"><span id="brokerRxCnt">← RX: 0</span><span id="brokerTxCnt">→ TX: 0</span></div>
-        <button class="btn primary sm" id="brokerSendBtn" style="width:100%; margin-top:2px;">📤 Send JSON to Topic</button>
+    <div class="graph-viewport" id="graphViewport">
+      <div class="graph" id="graph">
+        <svg class="wire-svg" id="wireSvg"></svg>
+        <div class="broker-node" id="brokerNode">
+          <h2 id="brokerHost">broker.emqx.io:8084</h2>
+          <p id="brokerSub">myproject/#</p>
+          <div class="broker-meta" id="brokerMetaLine">Waiting for JSON…</div>
+          <pre class="broker-json" id="brokerJsonBox">No JSON received or sent yet…</pre>
+          <div class="broker-counts"><span id="brokerRxCnt">← RX: 0</span><span id="brokerTxCnt">→ TX: 0</span></div>
+          <button class="btn primary sm" id="brokerSendBtn" style="width:100%; margin-top:2px;">📤 Send JSON to Topic</button>
+        </div>
+        <div id="graphNodes"></div>
       </div>
-      <div id="graphNodes"></div>
     </div>
 
     <div class="disc-bar">
       <div style="display:flex; flex-wrap:wrap; align-items:center; gap:5px;" id="filterChips"></div>
       <div class="toolbar">
+        <button class="btn sm hidden" id="graphZoomBtn" title="Switch between fitting the full graph to screen and 100% scrollable zoom">Zoom 100%</button>
         <button class="btn sm" id="cardViewBtn" title="Switch graph cards between full JSON and all-fields key/value list">Cards: Full JSON</button>
       </div>
     </div>
@@ -834,23 +834,49 @@
     $("cntTx").textContent = String(stats.tx || 0);
   }
 
+  let graphZoomMode = "fit"; // "fit" | "full"
+  let graphLogicalW = 1020, graphLogicalH = 380;
+
   function renderGraph() {
-    const container = $("graph"), box = $("graphNodes"), svg = $("wireSvg");
+    const viewport = $("graphViewport"), container = $("graph"), box = $("graphNodes"), svg = $("wireSvg");
     const subTopic = $("topicInput").value.trim() || "#";
     try { $("brokerHost").textContent = new URL($("brokerUrl").value.trim()).host || "MQTT Broker"; } catch (_) { $("brokerHost").textContent = "MQTT Broker"; }
     $("brokerSub").textContent = subTopic;
     $("activeTopicLabel").textContent = `Topic: ${subTopic}`;
 
+    // Always render the exact laptop radial graph layout; scale smoothly to fit narrow phone screens!
     const count = nodes.length;
-    const w = container.clientWidth || 980;
-    const isStacked = window.innerWidth <= 960 || w < 880;
-    const cardW = Math.min(265, Math.max(210, Math.floor((w - 340) / 2)));
+    const availW = viewport.clientWidth || window.innerWidth - 32;
+    const logicalW = Math.max(availW, 1020);
+    const cardW = Math.min(265, Math.max(225, Math.floor((logicalW - 340) / 2)));
     const cardHalf = cardW / 2;
-    const h = isStacked ? 0 : (count <= 2 ? 380 : count <= 4 ? 540 : count <= 6 ? 670 : 770);
-    container.style.minHeight = isStacked ? "0px" : (h + "px");
+    const h = count <= 2 ? 400 : count <= 4 ? 560 : count <= 6 ? 690 : 790;
+    graphLogicalW = logicalW;
+    graphLogicalH = h;
+
+    container.style.width = logicalW + "px";
+    container.style.height = h + "px";
+    container.style.minHeight = h + "px";
+
+    const needsScale = availW < logicalW;
+    $("graphZoomBtn").classList.toggle("hidden", !needsScale);
+    if (needsScale && graphZoomMode === "fit") {
+      const scale = availW / logicalW;
+      container.style.transform = `scale(${scale})`;
+      viewport.style.height = Math.ceil(h * scale) + "px";
+      viewport.classList.remove("zoom-full");
+      $("graphZoomBtn").textContent = "Zoom 100%";
+    } else {
+      container.style.transform = "scale(1)";
+      viewport.style.height = h + "px";
+      viewport.classList.toggle("zoom-full", needsScale);
+      $("graphZoomBtn").textContent = "Fit Screen";
+    }
+
+    const w = logicalW;
     const cx = w / 2, cy = h / 2;
-    const rx = Math.max(cardHalf + 170, Math.min(w / 2 - cardHalf - 16, 465));
-    const ry = Math.max(170, h / 2 - 122);
+    const rx = Math.max(cardHalf + 185, Math.min(w / 2 - cardHalf - 18, 465));
+    const ry = Math.max(185, h / 2 - 122);
 
     box.innerHTML = ""; svg.innerHTML = "";
     const chips = $("filterChips"); chips.innerHTML = "";
@@ -862,25 +888,23 @@
 
     nodes.forEach((n, i) => {
       let x = cx, y = cy;
-      if (!isStacked) {
-        if (count === 1) { x = cx + Math.min(rx, w / 2 - cardHalf - 16); }
-        else if (count === 2) { x = cx + (i === 0 ? -Math.min(rx, w / 2 - cardHalf - 16) : Math.min(rx, w / 2 - cardHalf - 16)); }
-        else {
-          const a = -Math.PI / 2 + (2 * Math.PI * i) / count;
-          x = cx + rx * Math.cos(a); y = cy + ry * Math.sin(a);
-        }
-        x = Math.max(cardHalf + 10, Math.min(w - cardHalf - 10, x));
-        y = Math.max(118, Math.min(h - 118, y));
-
-        const path = document.createElementNS("http://www.w3.org/2000/svg", "path");
-        path.setAttribute("d", `M ${cx} ${cy} L ${x} ${y}`);
-        path.setAttribute("fill", "none");
-        path.setAttribute("stroke", n.isClient ? "rgba(124,58,237,0.62)" : "rgba(2,132,199,0.6)");
-        path.setAttribute("stroke-width", "2.2");
-        path.setAttribute("stroke-dasharray", "6 5");
-        path.setAttribute("class", "dash-flow");
-        svg.appendChild(path);
+      if (count === 1) { x = cx + Math.min(rx, w / 2 - cardHalf - 18); }
+      else if (count === 2) { x = cx + (i === 0 ? -Math.min(rx, w / 2 - cardHalf - 18) : Math.min(rx, w / 2 - cardHalf - 18)); }
+      else {
+        const a = -Math.PI / 2 + (2 * Math.PI * i) / count;
+        x = cx + rx * Math.cos(a); y = cy + ry * Math.sin(a);
       }
+      x = Math.max(cardHalf + 12, Math.min(w - cardHalf - 12, x));
+      y = Math.max(122, Math.min(h - 122, y));
+
+      const path = document.createElementNS("http://www.w3.org/2000/svg", "path");
+      path.setAttribute("d", `M ${cx} ${cy} L ${x} ${y}`);
+      path.setAttribute("fill", "none");
+      path.setAttribute("stroke", n.isClient ? "rgba(124,58,237,0.62)" : "rgba(2,132,199,0.6)");
+      path.setAttribute("stroke-width", "2.4");
+      path.setAttribute("stroke-dasharray", "6 5");
+      path.setAttribute("class", "dash-flow");
+      svg.appendChild(path);
 
       const st = nodeStats.get(n.id) || { pkts: 0, lastMs: null, online: true, fields: {}, lastJson: null, lastRaw: "", lastDir: "RX" };
       const bCls = st.online === false ? "offline" : st.pkts > 0 ? "online" : "";
@@ -913,7 +937,7 @@
       const card = document.createElement("article");
       card.className = `node-card ${n.isClient ? "client-card" : ""} ${selectedNodeId === n.id ? "selected" : ""} ${st.online === false ? "is-offline" : ""}`;
       card.id = `gn_${n.id}`; card.dataset.cx = String(x); card.dataset.cy = String(y);
-      if (!isStacked) { card.style.left = x + "px"; card.style.top = y + "px"; card.style.width = cardW + "px"; }
+      card.style.left = x + "px"; card.style.top = y + "px"; card.style.width = cardW + "px";
       card.innerHTML = `
         <div class="dev-top">
           <div style="min-width:0;">
@@ -942,9 +966,8 @@
   }
 
   function animatePacket(srcId, dstId, cls, label) {
-    const container = $("graph"), w = container.clientWidth || 0;
-    if (window.innerWidth <= 960 || w < 880) return;
-    const h = container.clientHeight || 320, cx = w / 2, cy = h / 2;
+    const container = $("graph");
+    const cx = graphLogicalW / 2, cy = graphLogicalH / 2;
     const fly = (x1, y1, x2, y2) => {
       const el = document.createElement("div");
       el.className = `packet ${cls}`; el.textContent = label;
@@ -1187,9 +1210,8 @@
     if (scrollToIt) { c.scrollIntoView({ behavior: "smooth", block: "center" }); setTimeout(() => $("sendTopicInput").focus(), 220); }
   }
   function animateBrokerToTopic(topic, label) {
-    const container = $("graph"), w = container.clientWidth || 0;
-    if (window.innerWidth <= 960 || w < 880) return;
-    const h = container.clientHeight || 360, cx = w / 2, cy = h / 2;
+    const container = $("graph");
+    const cx = graphLogicalW / 2, cy = graphLogicalH / 2;
     const targets = nodes.filter(n => n.topic === topic || (topic && n.name && topic.toUpperCase().includes(n.name.toUpperCase())));
     targets.forEach(t => {
       const dst = $(`gn_${t.id}`); if (!dst) return;
@@ -1287,6 +1309,10 @@
     const out = messages.map(m => ({ time: m.ts.toISOString(), direction: m.dir, topic: m.topic, node: m.nodeName, type: m.info.cat, payload: m.json !== null ? m.json : m.raw }));
     const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([JSON.stringify(out, null, 2)], { type: "application/json" }));
     a.download = `mqtt_capture_${activeProject.id}.json`; a.click(); URL.revokeObjectURL(a.href);
+  };
+  $("graphZoomBtn").onclick = () => {
+    graphZoomMode = graphZoomMode === "fit" ? "full" : "fit";
+    renderGraph();
   };
   $("cardViewBtn").onclick = () => {
     cardViewMode = cardViewMode === "json" ? "kv" : "json";
